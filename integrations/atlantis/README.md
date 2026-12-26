@@ -11,7 +11,7 @@ Run oxid from [Atlantis](https://www.runatlantis.io) pull request workflows.
 ## Set up
 
 ```bash
-docker build -t atlantis-oxid --build-arg OXID_VERSION=v0.11.2 integrations/atlantis
+docker build -t atlantis-oxid --build-arg OXID_VERSION=v0.11.3-test.1 integrations/atlantis
 ```
 
 A build stage checks the release archive against its `.sha256` and its keyless signature
@@ -63,7 +63,7 @@ a configuration's `local-exec` provisioners (plan runs no provisioners). So:
   a pull request that edits both still plans with it.
 - Give plans their own database login that cannot apply: after `oxid state setup-roles`, an
   administrator runs `oxid state grant-writer <login> -login -plan-only -workspace <name>` (from
-  0.11.2). PostgreSQL then refuses that login's apply, import, `state rm` and lock calls. A plan
+  0.11.3-test.1). PostgreSQL then refuses that login's apply, import, `state rm` and lock calls. A plan
   login can still read every value in the state of an unencrypted workspace.
 - Give plans read-only cloud credentials, and keep write credentials for apply.
 - Keep `apply_requirements: [approved, mergeable]` (set in `repos.yaml`), so a reviewer approves
