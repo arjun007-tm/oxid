@@ -85,6 +85,36 @@ pub const NON_WRITING_OPERATIONS: &[&str] = &[
     "encryption disable -lost-key",
 ];
 
+/// The provenance entry of every 0.11.3 run: `true` when a `terraform_remote_state` it read
+/// (or planned to read at apply) had a sensitive output, `false` when those it read had none,
+/// and for a run that reads none the newest state-writing run's value (`null` when that is
+/// unknown). A flag only (agent mode, design 0009, 9.1).
+pub const READ_REMOTE_SENSITIVE: &str = "read_remote_sensitive";
+
+/// What a workspace's state-writing runs (not plans) recorded of [`READ_REMOTE_SENSITIVE`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RemoteReads {
+    /// One recorded `true`.
+    pub writer_true: bool,
+    /// One recorded nothing (0.11.2 or older).
+    pub writer_absent: bool,
+    /// One recorded `true` or `false`.
+    pub writer_bool: bool,
+    /// The newest one's `true` or `false`.
+    pub newest: Option<bool>,
+}
+
+/// Whether agent mode refuses to print values for a workspace with `reads` (design 0009,
+/// 9.1): when a writer recorded a sensitive read, whatever the configuration; or when the
+/// configuration declares a `terraform_remote_state` (or does not load: `declares`) and this
+/// command read a sensitive one (`current`) or the newest writer recorded neither value (an
+/// older runner, an import or sync of Terraform state, or no writer yet: unknown, failing
+/// closed). A writer that recorded nothing does not refuse on its own, and an older one is
+/// lifted by a newer writer that recorded `false`: `true` alone is sticky.
+pub fn remote_values_refused(reads: RemoteReads, declares: bool, current: bool) -> bool {
+    reads.writer_true || (declares && (current || reads.newest.is_none()))
+}
+
 /// SQL (on `runs`, both backends) for a run that wrote the state: it succeeded, or it committed
 /// rows before it failed or stopped (a partly failed `destroy -target`), which its history shows.
 // shortcut: the history lookup uses the workspace index (no index on run_id) and runs only for
@@ -956,6 +986,22 @@ fn tfstate_provider(stored: &str) -> Option<String> {
     })
 }
 
+/// The `namespace/type` (lowercase) of a stored provider in oxid's short form, which names no
+/// registry host (`hashicorp/random[.alias]`); `None` for any other form.
+fn short_source(stored: &str) -> Option<String> {
+    let stored = stored.trim();
+    if stored.contains("provider[\"") {
+        return None;
+    }
+    let instance = provider_instance(stored);
+    let source = crate::provider::manager::split_instance(&instance).0;
+    match source.matches('/').count() {
+        0 if !source.is_empty() => Some(format!("hashicorp/{}", source.to_ascii_lowercase())),
+        1 => Some(source.to_ascii_lowercase()),
+        _ => None,
+    }
+}
+
 /// Whether a stored provider (any form) is an instance of a provider `for_each`
 /// configuration: its alias holds a key (`by["x"]`).
 fn is_keyed_provider(stored: &str) -> bool {
@@ -1604,6 +1650,17 @@ impl TfState {
         use base64::Engine;
         let mut grouped: std::collections::BTreeMap<_, Vec<TfInstance>> = Default::default();
         let mut problems = Vec::new();
+        // The providers (`namespace/type`, lowercase) an imported row names on
+        // registry.opentofu.org: a row oxid wrote in its short form (no host) is written there
+        // too, so OpenTofu reads one provider. A row with a host keeps it.
+        let opentofu: std::collections::HashSet<String> = (resources.iter())
+            .filter_map(|r| {
+                let instance = provider_instance(&r.provider_source);
+                let source = crate::provider::manager::split_instance(&instance).0;
+                let rest = source.strip_prefix(&format!("{OPENTOFU_PROVIDER_HOST}/"))?;
+                Some(rest.to_ascii_lowercase())
+            })
+            .collect();
         for r in resources {
             let status = match r.status.as_str() {
                 status::CREATED => None,
@@ -1613,10 +1670,13 @@ impl TfState {
                     continue;
                 }
             };
-            let Some(provider) = tfstate_provider(&r.provider_source) else {
+            let Some(mut provider) = tfstate_provider(&r.provider_source) else {
                 problems.push(format!("{}: no provider recorded", r.address));
                 continue;
             };
+            if short_source(&r.provider_source).is_some_and(|s| opentofu.contains(&s)) {
+                provider = provider.replacen(DEFAULT_PROVIDER_HOST, OPENTOFU_PROVIDER_HOST, 1);
+            }
             let Some(schema_version) = r.schema_version else {
                 problems.push(format!(
                     "{}: schema version not recorded (`oxid apply` records it)",

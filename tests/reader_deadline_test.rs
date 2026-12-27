@@ -209,6 +209,47 @@ fn test_pg_reader_that_never_answers_times_out() {
     }
 }
 
+/// `OXID_BACKEND_READ_TIMEOUT=500ms` is said as 500ms. Before, "within 0s".
+#[test]
+fn test_a_reader_timeout_under_a_second_is_said_as_it_is() {
+    let port = silent_listener();
+    let config = format!(
+        "terraform {{\n  backend \"pg\" {{\n    conn_str = \
+         \"postgres://127.0.0.1:{port}/tfstate?sslmode=disable\"\n  }}\n}}\n"
+    );
+    let p = Project::new(&Db::Sqlite, &config);
+    let cmd = &mut p.cmd(&["init"], &[("OXID_BACKEND_READ_TIMEOUT", "500ms")]);
+    let (o, _) = run_within(cmd, Duration::from_secs(60));
+    let out = project::text(&o);
+    assert!(
+        out.contains(&format!(
+            "backend \"pg\": no answer from 127.0.0.1:{port}/tfstate within 500ms"
+        )),
+        "{out}"
+    );
+}
+
+/// An http reader whose server never answers, with a deadline past a minute: the deadline's
+/// message, naming the backend, its endpoint and the time. Before, the HTTP client's own 60 s
+/// timeout fired first ("error sending request", "operation timed out").
+#[test]
+fn test_http_reader_stall_past_a_minute_names_the_deadline() {
+    let port = silent_listener();
+    let config = format!(
+        "terraform {{\n  backend \"http\" {{\n    address = \"http://127.0.0.1:{port}/state\"\n  }}\n}}\n"
+    );
+    let p = Project::new(&Db::Sqlite, &config);
+    let cmd = &mut p.cmd(&["init"], &[("OXID_BACKEND_READ_TIMEOUT", "61s")]);
+    let (o, _) = run_within(cmd, Duration::from_secs(120));
+    let out = project::text(&o);
+    assert!(
+        out.contains(&format!(
+            "backend \"http\": no answer from http://127.0.0.1:{port}/state within 61s"
+        )),
+        "{out}"
+    );
+}
+
 fn init_within(p: &Project, env: &[(&str, &str)]) -> (Output, Duration) {
     let secs = READER_SECS.to_string();
     let mut env = env.to_vec();
@@ -245,9 +286,9 @@ fn assert_no_secrets(p: &Project, out: &str, secrets: &[&str]) {
             .join("\n"),
         false => String::new(),
     };
-    for secret in secrets {
+    for (i, secret) in secrets.iter().enumerate() {
         for (what, text) in [("output", out), ("log file", &log), ("runs", &runs)] {
-            assert!(!text.contains(secret), "{secret:?} in the {what}:\n{text}");
+            assert!(!text.contains(secret), "secret {i} in the {what}");
         }
     }
 }
@@ -656,6 +697,7 @@ impl Drop for DropRole {
 // ─── Same-host lock reaping (#122, design 0009, 9.4) ───────────────────────
 
 /// A holder string of a process of this host (its host id) that is gone (no such pid).
+#[cfg_attr(not(unix), allow(dead_code))] // used by the Unix-only reaping tests
 fn dead_holder_here(id: &str) -> String {
     let me = oxid::state::lock::process_holder();
     let host = me
@@ -667,6 +709,7 @@ fn dead_holder_here(id: &str) -> String {
 
 /// SQL for a time `secs` from now (negative: ago), by the clock that stamps the rows: the
 /// database's on PostgreSQL, this machine's (RFC 3339 text) on SQLite.
+#[cfg_attr(not(unix), allow(dead_code))] // used by the Unix-only reaping tests
 fn at(db: &Db, secs: i64) -> String {
     match db.is_pg() {
         true => format!("clock_timestamp() + make_interval(secs => {secs})"),
@@ -678,6 +721,7 @@ fn at(db: &Db, secs: i64) -> String {
 }
 
 /// A workspace lock of `holder` whose lease (600 s) was last renewed `ago` seconds ago.
+#[cfg_attr(not(unix), allow(dead_code))] // used by the Unix-only reaping tests
 fn put_lock(p: &Project, db: &Db, ws: &str, holder: &str, ago: i64) {
     p.exec("DELETE FROM resource_locks");
     p.exec(&format!(
@@ -690,6 +734,7 @@ fn put_lock(p: &Project, db: &Db, ws: &str, holder: &str, ago: i64) {
     ));
 }
 
+#[cfg_attr(not(unix), allow(dead_code))] // used by the Unix-only reaping tests
 fn workspace_id(p: &Project) -> String {
     p.query("SELECT id FROM workspaces WHERE name = 'default'")[0]
         .clone()
@@ -701,6 +746,8 @@ fn workspace_id(p: &Project) -> String {
 /// three tenths of the TTL ago (180 s of 600), it is reaped and the apply goes through. On
 /// PostgreSQL the comparison is the database's: a client clock an hour behind changes nothing.
 /// Before, any such holder was reaped at once.
+// Unix only: same-host reaping of a dead holder is Unix-only (Windows waits out the lease).
+#[cfg(unix)]
 #[test]
 fn test_a_dead_holder_here_is_reaped_only_once_it_missed_a_renewal() {
     for db in [Some(Db::Sqlite), Db::pg()].into_iter().flatten() {
@@ -745,6 +792,8 @@ fn test_a_dead_holder_here_is_reaped_only_once_it_missed_a_renewal() {
 /// renews nothing) is reaped only once its `running` run is older than the TTL (debug
 /// `OXID_TEST_LOCK_TTL_SECS`, 60 s here): a run started 10 s ago stays running after a plan;
 /// one started 120 s ago is marked crashed. Before, it was marked crashed at once.
+// Unix only: same-host reaping of a dead holder is Unix-only (Windows waits out the lease).
+#[cfg(unix)]
 #[test]
 fn test_a_lockless_dead_holder_here_waits_for_the_ttl() {
     for db in [Some(Db::Sqlite), Db::pg()].into_iter().flatten() {

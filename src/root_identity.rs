@@ -36,6 +36,9 @@ pub async fn detect(config_dir: &Path) -> Option<RootIdentity> {
         return None;
     };
     let path = prefix.trim_end_matches(['\r', '\n']).trim_end_matches('/');
+    if path.chars().any(char::is_control) {
+        return None; // it is echoed in refusals; a path with control characters is not compared
+    }
     let remote = match git(config_dir, &["remote", "get-url", "origin"]).await? {
         (0, url) => normalise_remote(url.trim()),
         _ => Remote::Local,
@@ -80,7 +83,10 @@ pub enum Remote {
 /// trailing `.git`; Azure DevOps' ssh form written as its https form.
 pub fn normalise_remote(url: &str) -> Remote {
     let url = url.split(['?', '#']).next().unwrap_or_default();
-    if url.len() >= 5 && url[..5].eq_ignore_ascii_case("file:") {
+    if url
+        .get(..5)
+        .is_some_and(|p| p.eq_ignore_ascii_case("file:"))
+    {
         return Remote::Local;
     }
     let (authority, path) = match url.split_once("://") {

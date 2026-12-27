@@ -43,7 +43,7 @@ pub async fn read(settings: &Settings, workspace: &str) -> Result<Read> {
     let token = crate::cloud_auth::gcp::access_token(settings, &[READ_SCOPE])
         .await
         .context("backend \"gcs\": no Google credentials")?;
-    let mut req = super::client(false)?.get(url).bearer_auth(token);
+    let mut req = super::reader_client(false)?.get(url).bearer_auth(token);
     if let Some(key) = text(settings, "encryption_key") {
         let b64 = base64::engine::general_purpose::STANDARD;
         let raw = b64
@@ -66,7 +66,28 @@ pub async fn read(settings: &Settings, workspace: &str) -> Result<Read> {
                 .await
                 .context("backend \"gcs\": reading the state")?,
         ),
-        404 => None,
+        // Only a missing object is no state ("No such object: ...", or the XML API's
+        // NoSuchKey); a missing bucket, as in OpenTofu ("bucket doesn't exist"), and any other
+        // 404 are errors, failing closed. Told apart by the answer's text: a bucket lookup
+        // would need storage.buckets.get, which object roles lack.
+        404 => {
+            let body = crate::provider::registry::read_text_capped(resp, 64 * 1024)
+                .await
+                .unwrap_or_default();
+            if body.contains("No such object") || body.contains("NoSuchKey") {
+                None
+            } else if body.to_ascii_lowercase().contains("bucket does not exist") {
+                bail!(
+                    "backend \"gcs\": bucket \"{bucket}\" does not exist, so {source} cannot be \
+                     read. Nothing was imported."
+                );
+            } else {
+                bail!(
+                    "backend \"gcs\": reading {source} returned {status} without saying the \
+                     object is missing. Nothing was imported."
+                );
+            }
+        }
         401 | 403 => bail!(
             "backend \"gcs\": reading {source} was refused ({status}): the credentials cannot \
              read this bucket"
@@ -108,7 +129,7 @@ pub async fn workspaces(settings: &Settings) -> Result<Vec<String>> {
         .append_pair("prefix", &prefix)
         .append_pair("fields", "items(name),nextPageToken");
     let token = crate::cloud_auth::gcp::access_token(settings, &[READ_SCOPE]).await?;
-    let client = super::client(false)?;
+    let client = super::reader_client(false)?;
     let (mut out, mut page) = (Vec::new(), None::<String>);
     loop {
         let mut u = url.clone();

@@ -929,6 +929,22 @@ pub fn run_secrets() -> Vec<String> {
     RUN_SECRETS.read().map(|v| v.clone()).unwrap_or_default()
 }
 
+/// Whether this run read a `terraform_remote_state`, and whether one it read had a sensitive
+/// output (`Some(true)`), recorded with the run (`read_remote_sensitive`). Only the flag: no
+/// value of the state read is kept.
+static READ_REMOTE: std::sync::Mutex<Option<bool>> = std::sync::Mutex::new(None);
+
+/// A `terraform_remote_state` was read; `sensitive`: it had a sensitive output.
+pub fn note_remote_read(sensitive: bool) {
+    let mut read = READ_REMOTE.lock().unwrap_or_else(|e| e.into_inner());
+    *read = Some(read.unwrap_or(false) || sensitive);
+}
+
+/// See [`READ_REMOTE`].
+pub fn read_remote_sensitive() -> Option<bool> {
+    *READ_REMOTE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// `text` with each secret of this run it shows replaced by "(sensitive value)".
 pub fn mask_run_secrets(text: &str) -> String {
     let secrets = match RUN_SECRETS.read() {

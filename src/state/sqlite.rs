@@ -857,6 +857,67 @@ impl StateBackend for SqliteBackend {
         .await
     }
 
+    async fn remote_sensitive_reads(&self, workspace_id: &str) -> Result<RemoteReads> {
+        let workspace_id = workspace_id.to_string();
+        self.call(move |conn| {
+            let skip = NON_WRITING_OPERATIONS
+                .iter()
+                .map(|o| format!("'{o}'"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            // Writers, newest first: runs that wrote state (no plan).
+            let writers = format!(
+                "SELECT json_type(provenance_json, '$.{READ_REMOTE_SENSITIVE}') AS k,
+                        json_extract(provenance_json, '$.{READ_REMOTE_SENSITIVE}') AS v
+                 FROM runs WHERE workspace_id = ?1 AND operation NOT IN ({skip}) AND ({RUN_WROTE})"
+            );
+            let (writer_true, writer_absent, writer_bool) = conn.query_row(
+                &format!(
+                    "WITH w AS ({writers}) SELECT
+                       EXISTS (SELECT 1 FROM w WHERE k = 'true'),
+                       EXISTS (SELECT 1 FROM w WHERE k IS NULL),
+                       EXISTS (SELECT 1 FROM w WHERE k IN ('true', 'false'))"
+                ),
+                params![workspace_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?;
+            let newest: Option<Option<String>> = conn
+                .query_row(
+                    &format!("{writers} ORDER BY started_at DESC, rowid DESC LIMIT 1"),
+                    params![workspace_id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            Ok(RemoteReads {
+                writer_true,
+                writer_absent,
+                writer_bool,
+                newest: match newest.flatten().as_deref() {
+                    Some("true") => Some(true),
+                    Some("false") => Some(false),
+                    _ => None,
+                },
+            })
+        })
+        .await
+    }
+
+    async fn exported_after(&self, workspace_id: &str, run_id: &str) -> Result<bool> {
+        let (workspace_id, run_id) = (workspace_id.to_string(), run_id.to_string());
+        self.call(move |conn| {
+            Ok(conn.query_row(
+                "SELECT EXISTS (SELECT 1 FROM runs e, runs w
+                   WHERE w.id = ?2 AND e.workspace_id = ?1 AND e.operation = 'state export'
+                     AND e.status = 'succeeded'
+                     AND (e.started_at > w.started_at
+                          OR (e.started_at = w.started_at AND e.rowid > w.rowid)))",
+                params![workspace_id, run_id],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+    }
+
     async fn holder_renewed_since(
         &self,
         workspace_id: &str,

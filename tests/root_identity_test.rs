@@ -110,22 +110,39 @@ fn credentials_in_remote_urls_are_never_kept() {
         format!("ssh://user:{secret}@gitlab.com:2222/group/app.git"),
         format!("https://gitlab.com/group/app.git?private_token={secret}"),
     ];
-    for raw in &cases {
+    for (i, raw) in cases.iter().enumerate() {
         assert_eq!(
             normalise_remote(raw),
             url("url:gitlab.com/group/app"),
-            "{raw}"
+            "case {i}"
         );
     }
-    for raw in [
+    // The messages name the case, not the URL: it holds the token.
+    for (i, raw) in [
         format!("https://u:{secret}/tail@gitlab.com/group/app.git"),
         format!("user:{secret}@gitlab.com:group/app.git"),
-    ] {
-        assert_eq!(normalise_remote(&raw), Remote::Unparsable, "{raw}");
+    ]
+    .iter()
+    .enumerate()
+    {
+        assert_eq!(normalise_remote(raw), Remote::Unparsable, "case {i}");
     }
     // A one-letter user before the colon reads as a drive letter: a path, no token kept.
     let raw = format!("u:{secret}@gitlab.com:group/app.git");
-    assert_eq!(normalise_remote(&raw), Remote::Local, "{raw}");
+    assert_eq!(
+        normalise_remote(&raw),
+        Remote::Local,
+        "the drive-letter case"
+    );
+}
+
+/// A local remote with a multi-byte character in its first bytes is a path; before, oxid
+/// panicked slicing it by byte.
+#[test]
+fn a_multibyte_local_remote_does_not_panic() {
+    for raw in ["../Jörg-repo", "Bü", "ö"] {
+        assert_eq!(normalise_remote(raw), Remote::Local, "{raw}");
+    }
 }
 
 #[test]

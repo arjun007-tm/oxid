@@ -1,6 +1,6 @@
 # Using oxid from an agent
 
-The commands, output and exit codes an AI agent or CI job can rely on. Everything here works in oxid 0.8.0 unless it says 0.9.0, 0.10.0 or 0.11.
+The commands, output and exit codes an AI agent or CI job can rely on. Everything here works in oxid 0.8.0 unless it says 0.9.0, 0.10.0 or a 0.11 release.
 
 ```bash
 export OXID_AGENT_ID=my-agent            # on every lock and run row (0.8)
@@ -32,7 +32,8 @@ oxid drift --json                        # 0.10.0: resource_drift, masked; still
 - With `-json` or `--json`, standard output holds only the JSON; progress and errors go to standard error.
 - `-input=false` never waits for input: an apply without `-auto-approve` fails at once.
 - `plan --json`, `show --json` and saved plan files contain secret values, as Terraform's do. Keep
-  them out of chat transcripts and commits.
+  them out of chat transcripts and commits. From 0.11.3 agent mode refuses to print them when
+  they hold one (below).
 - 0.10.0: `init`, `refresh`, `taint`, `untaint`, `import`, `state list|show|rm|mv|unlock|replace-provider|migrate`,
   `workspace *`, `providers` and `drift` take `--json` and print one document whose values are
   always masked. When they fail, the document is `{"format_version": "1", "error": {"code",
@@ -77,17 +78,69 @@ detection off, and from 0.11.2 the run records that it did, as `agent_mode` in
   `-force` on `oxid state export` and `oxid apply` (overriding the `backend_changed` check),
   `oxid workspace pin` and `unpin`: `approval_required`;
 - from 0.11.2, also `approval_required`: `-adopt-lineage`, `-allow-empty-state`,
-  `-allow-shared-objects`, `oxid sync`, `oxid import tfstate`, `oxid workspace delete -force`,
+  `-allow-shared-objects`, `oxid sync` (from 0.11.3 only of a file or standard input, into a copy
+  oxid may write, or with `-adopt-lineage`), `oxid import tfstate`, `oxid workspace delete -force`,
   `oxid state rm`, `mv`, `unlock -run`, `pending clear`, `export`, `recover`,
   `replace-provider`, `setup-roles`, `setup-query-role`, `grant-writer` and `revoke-writer`,
   `OXID_INSECURE_SKIP_PROVIDER_SIGNATURE`, a `dev_overrides` entry of the CLI configuration, and
   installing a provider the lock file does not name from a local directory (`-plugin-dir`, a
   `filesystem_mirror`);
-- `oxid state encryption rotate-key`, `rekey` and `disable`: `human_only_command`.
+- `oxid state encryption rotate-key`, `rekey` and `disable`: `human_only_command`;
+- from 0.11.3, the `output` and `show` forms that would print a sensitive value in plain text,
+  with `sensitive_output` and no value printed: `oxid output NAME`, `output -raw NAME` and
+  `output -json NAME` of a sensitive output, `output -json` when any output is sensitive,
+  `show -json` of a state with a sensitive output or attribute, and `show -json PLANFILE` and
+  `plan --json` when the plan holds a sensitive value, and any form of `output` whose value
+  contains a marked attribute's or a sensitive output's value. `oxid output` alone otherwise
+  shows `<sensitive>`, and plain `plan` is allowed;
+- from 0.11.3, values that may come from another state's sensitive outputs: oxid does not mark
+  what `terraform_remote_state` reads, so every 0.11.3 run that writes state records one flag,
+  `read_remote_sensitive`: `true` when a state it read, or will read only at apply, had a
+  sensitive output (used or not), `false` when those it read had none, and for a run that reads
+  none (a state edit, an import, a sync) the newest writer's value. Plan runs never count. Agent
+  mode refuses (`sensitive_output`) `show -json` of the state, `show PLANFILE` in both forms,
+  `plan --json` with any flags and every `output` form that prints a value, and masks every
+  value in the `Outputs:` list `apply` and `refresh` print after applying (and in their `-json`
+  forms), when a run that
+  wrote the workspace recorded `true`, whatever the configuration says, or when the
+  configuration declares a `data "terraform_remote_state"` (in any module) and this command
+  read a sensitive one, or the newest writer recorded neither `true` nor `false` (oxid 0.11.2
+  or older, an import or sync, or no writer yet: unknown, so refused). It over-refuses: every
+  value, and for good once a writer recorded `true`. A whole plan (refresh on, no `-target` or
+  `-exclude`, not a destroy) whose `terraform_remote_state`s all have no instances
+  (`count = 0`, an empty `for_each`) records `false`; an apply of a plan file keeps what its
+  plan recorded. A plan file carries whether the rule refused when it was made, and
+  `show` of it is refused from that alone; from another directory's database it is not
+  checked again. No value read, and nothing derived from one, is stored for this.
+
+  What lifts it: for a workspace a writer recorded `true` for, nothing, by design (a human can
+  still read the values); for a mirror or copy of Terraform state (an import or sync records
+  `null`), it stays refused while the configuration reads a remote state, and agents cannot
+  apply a mirror, so a human takes it over and applies (when the remote state it reads has no
+  sensitive output), or reads it; for oxid 0.11.2 history, a newer 0.11.3 apply that reads the
+  remote state and finds no sensitive output, by a human if needed. Removing the data source
+  lifts it for a workspace no writer recorded `true` for.
+
+  Not covered: plain `oxid plan` and the plan `oxid apply` and `oxid refresh` show before they
+  apply (attribute diffs, values as usual), `oxid query` and `oxid state show` print what the
+  state holds masked by marks only. A secret oxid holds no mark for, or one
+  changed on the way (`base64encode(var.pw)` in an output not marked sensitive), still shows in
+  a workspace the rule lets through.
+
+From 0.11.3, `oxid sync` without a file runs in agent mode into a new workspace or a mirror,
+keeping a mirror current from the configured backend; into a workspace oxid owns it is refused
+(`mirror_workspace`), as for anyone.
 
 A `stale_config` refusal tells the agent to rebase onto the commits that wrote the resources, or
-to ask (`next: "ask_human"`): see [safe concurrency](concurrency.md). Agent mode is not a security
-boundary: an agent that controls its environment can unset these variables.
+to ask (`next: "ask_human"`): see [safe concurrency](concurrency.md).
+
+Agent mode is not a security boundary: an agent that controls its environment can unset these
+variables, and one with the backend's credentials can pull the Terraform state into a local file,
+delete the `backend` block and import a copy it may write. The refusals above cover `output` and
+`show`, not `oxid query`, which masks values by their sensitive marks only, so a secret stored
+without a mark (an attribute the provider schema does not mark sensitive, a remote state's
+sensitive output copied into a resource) shows in a query of unencrypted state. The control that holds is encrypting the state
+([encryption at rest](encryption.md)) and withholding the key from the agent.
 
 ## Who ran it (0.9.0)
 
