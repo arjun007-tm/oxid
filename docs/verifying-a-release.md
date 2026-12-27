@@ -8,7 +8,7 @@ that workflow, at that release's tag, and GitHub's OIDC issuer.
 In the commands below, set the release first:
 
 ```bash
-VERSION=v0.11.3-test.3
+VERSION=v0.11.3-test.4
 IDENTITY="https://github.com/ops0-ai/oxid/.github/workflows/release.yml@refs/tags/$VERSION"
 ISSUER="https://token.actions.githubusercontent.com"
 ```
@@ -51,7 +51,7 @@ Releases before 0.10.0 have only the `.sha256` files.
 
 ## Rebuilding a release
 
-From 0.11.3-test.3 the release archives are reproducible: the compiler is the one in
+From 0.11.3-test.4 the release archives are reproducible: the compiler is the one in
 `rust-toolchain.toml`, dependencies come from `Cargo.lock` (`--locked`), no build cache is
 restored, the checkout and `CARGO_HOME` are mapped to `/oxid` and `/cargo` and the Rust library
 sources to `/rustc/<commit>` (the path the standard library was built with), and the tarball is

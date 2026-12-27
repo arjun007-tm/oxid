@@ -11,7 +11,7 @@ Run oxid from [Atlantis](https://www.runatlantis.io) pull request workflows.
 ## Set up
 
 ```bash
-docker build -t atlantis-oxid --build-arg OXID_VERSION=v0.11.3-test.3 integrations/atlantis
+docker build -t atlantis-oxid --build-arg OXID_VERSION=v0.11.3-test.4 integrations/atlantis
 ```
 
 A build stage checks the release archive against its `.sha256` and its keyless signature
@@ -52,7 +52,7 @@ workflow never runs one, so it downloads OpenTofu once at startup.
 ## Moving a project's Terraform state
 
 `oxid init` in the plan step imports the project's Terraform state into PostgreSQL the first
-time. From 0.11.3-test.3, state read from a remote backend (s3, gcs, azurerm, http, pg, HCP Terraform)
+time. From 0.11.3-test.4, state read from a remote backend (s3, gcs, azurerm, http, pg, HCP Terraform)
 is a read-only mirror: plans work, and `atlantis apply` is refused (`mirror_workspace`) until a
 person takes the workspace over once. Do that from a checkout of the same repository, with the
 server's `OXID_DATABASE_URL` and the project's `OXID_WORKSPACE`, after stopping Terraform's
