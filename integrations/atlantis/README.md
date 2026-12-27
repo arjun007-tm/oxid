@@ -11,7 +11,7 @@ Run oxid from [Atlantis](https://www.runatlantis.io) pull request workflows.
 ## Set up
 
 ```bash
-docker build -t atlantis-oxid --build-arg OXID_VERSION=v0.11.3 integrations/atlantis
+docker build -t atlantis-oxid --build-arg OXID_VERSION=v0.11.3-test.2 integrations/atlantis
 ```
 
 A build stage checks the release archive against its `.sha256` and its keyless signature
@@ -52,7 +52,7 @@ workflow never runs one, so it downloads OpenTofu once at startup.
 ## Moving a project's Terraform state
 
 `oxid init` in the plan step imports the project's Terraform state into PostgreSQL the first
-time. From 0.11.3, state read from a remote backend (s3, gcs, azurerm, http, pg, HCP Terraform)
+time. From 0.11.3-test.2, state read from a remote backend (s3, gcs, azurerm, http, pg, HCP Terraform)
 is a read-only mirror: plans work, and `atlantis apply` is refused (`mirror_workspace`) until a
 person takes the workspace over once. Do that from a checkout of the same repository, with the
 server's `OXID_DATABASE_URL` and the project's `OXID_WORKSPACE`, after stopping Terraform's
@@ -95,7 +95,7 @@ a configuration's `local-exec` provisioners (plan runs no provisioners). So:
   a pull request that edits both still plans with it.
 - Give plans their own database login that cannot apply: after `oxid state setup-roles`, an
   administrator runs `oxid state grant-writer <login> -login -plan-only -workspace <name>` (from
-  0.11.3-test.1). PostgreSQL then refuses that login's apply, import, `state rm` and lock calls. A plan
+  0.11.2). PostgreSQL then refuses that login's apply, import, `state rm` and lock calls. A plan
   login can still read every value in the state of an unencrypted workspace.
 - Give plans read-only cloud credentials, and keep write credentials for apply.
 - Keep `apply_requirements: [approved, mergeable]` (set in `repos.yaml`), so a reviewer approves
