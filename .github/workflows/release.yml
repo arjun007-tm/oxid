@@ -48,7 +48,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: >
           scripts/wait-for-ci.sh "$GITHUB_SHA"
-          Check Format Clippy Test "PostgreSQL 14" "PostgreSQL 17" macOS "Linux arm64"
+          Check Format Clippy Test "PostgreSQL 14" "PostgreSQL 17" "Linux arm64"
           "Windows (clippy and tests)" "GitHub Action" "Upgrade from released versions"
           Build "Security Audit"
 
@@ -68,14 +68,6 @@ jobs:
             os: ubuntu-latest
             artifact: oxid-linux-musl-arm64
             use_cross: true
-          - target: x86_64-apple-darwin
-            os: macos-latest
-            artifact: oxid-darwin-amd64
-            use_cross: false
-          - target: aarch64-apple-darwin
-            os: macos-latest
-            artifact: oxid-darwin-arm64
-            use_cross: false
 
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -393,8 +385,6 @@ jobs:
           - { artifact: oxid-linux-arm64, runner: ubuntu-24.04-arm, archive: tar.gz }
           - { artifact: oxid-linux-musl-amd64, runner: ubuntu-latest, archive: tar.gz, alpine: true }
           - { artifact: oxid-linux-musl-arm64, runner: ubuntu-24.04-arm, archive: tar.gz, alpine: true }
-          - { artifact: oxid-darwin-arm64, runner: macos-latest, archive: tar.gz }
-          - { artifact: oxid-darwin-amd64, runner: macos-15-intel, archive: tar.gz }
           - { artifact: oxid-windows-amd64, runner: windows-latest, archive: zip }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -566,8 +556,6 @@ jobs:
           - { target: aarch64-unknown-linux-gnu, artifact: oxid-linux-arm64 }
           - { target: x86_64-unknown-linux-musl, artifact: oxid-linux-musl-amd64 }
           - { target: aarch64-unknown-linux-musl, artifact: oxid-linux-musl-arm64 }
-          - { target: x86_64-apple-darwin, artifact: oxid-darwin-amd64 }
-          - { target: aarch64-apple-darwin, artifact: oxid-darwin-arm64 }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -720,7 +708,7 @@ jobs:
           identity="https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml@refs/tags/${TAG}"
           workflow="${GITHUB_REPOSITORY}/.github/workflows/release.yml"
           archives=(oxid-linux-amd64.tar.gz oxid-linux-arm64.tar.gz oxid-linux-musl-amd64.tar.gz
-            oxid-linux-musl-arm64.tar.gz oxid-darwin-amd64.tar.gz oxid-darwin-arm64.tar.gz
+            oxid-linux-musl-arm64.tar.gz
             oxid-windows-amd64.zip)
           for f in "${archives[@]}"; do
             a=${f%.tar.gz}; a=${a%.zip}
